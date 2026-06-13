@@ -47,6 +47,11 @@ public class AzureDevOpsAvatarClient implements AvatarClient {
     }
 
     @Override
+    public String getApiHost(String remoteUrl) {
+        return "vssps.dev.azure.com";
+    }
+
+    @Override
     public BufferedImage fetchAvatar(String email,
                                      String authorName,
                                      String remoteUrl,
@@ -92,6 +97,8 @@ public class AzureDevOpsAvatarClient implements AvatarClient {
             if (values.isEmpty()) return null;
             String imageUrl = values.get(0).path("imageUrl").asText(null);
             return (imageUrl == null || imageUrl.isBlank()) ? null : imageUrl;
+        } catch (RateLimitException e) {
+            throw e;
         } catch (Exception e) {
             log.log(Level.FINE, "Azure DevOps identity search failed", e);
             return null;

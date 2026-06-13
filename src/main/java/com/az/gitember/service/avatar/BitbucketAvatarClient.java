@@ -34,6 +34,11 @@ public class BitbucketAvatarClient implements AvatarClient {
     }
 
     @Override
+    public String getApiHost(String remoteUrl) {
+        return "api.bitbucket.org";
+    }
+
+    @Override
     public BufferedImage fetchAvatar(String email,
                                      String authorName,
                                      String remoteUrl,
@@ -58,6 +63,8 @@ public class BitbucketAvatarClient implements AvatarClient {
                     .path("links").path("avatar").path("href").asText(null);
             if (avatarUrl == null || avatarUrl.isBlank()) return null;
             return AvatarHttpHelper.downloadImage(avatarUrl, headers);
+        } catch (RateLimitException e) {
+            throw e;
         } catch (Exception e) {
             log.log(Level.FINE, "Bitbucket user search failed", e);
             return null;

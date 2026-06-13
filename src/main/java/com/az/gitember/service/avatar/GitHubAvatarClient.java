@@ -35,6 +35,11 @@ public class GitHubAvatarClient implements AvatarClient {
     }
 
     @Override
+    public String getApiHost(String remoteUrl) {
+        return "api.github.com";
+    }
+
+    @Override
     public BufferedImage fetchAvatar(String email,
                                      String authorName,
                                      String remoteUrl,
@@ -73,6 +78,8 @@ public class GitHubAvatarClient implements AvatarClient {
             return avatarUrl.contains("?")
                     ? avatarUrl + "&s=64"
                     : avatarUrl + "?s=64";
+        } catch (RateLimitException e) {
+            throw e;
         } catch (Exception e) {
             log.log(Level.FINE, "GitHub user search failed", e);
             return null;

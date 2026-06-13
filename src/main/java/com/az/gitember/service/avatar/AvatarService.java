@@ -33,8 +33,7 @@ public final class AvatarService {
 
     private static final Logger log = Logger.getLogger(AvatarService.class.getName());
 
-    /** Ordered list of clients — provider-specific first, Gravatar last. */
-    private static final List<AvatarClient> CLIENTS = List.of(
+    private static final List<AvatarClient> DEFAULT_CLIENTS = List.of(
             new GitHubAvatarClient(),
             new GitLabAvatarClient(),
             new BitbucketAvatarClient(),
@@ -42,30 +41,23 @@ public final class AvatarService {
             new GravatarClient()
     );
 
-    /**
-     * In-memory cache keyed by the normalised e-mail (or author name when
-     * e-mail is absent). {@code Optional.empty()} means "looked up, not found".
-     */
+    private static volatile List<AvatarClient> clients = DEFAULT_CLIENTS;
+
     private static final Map<String, Optional<BufferedImage>> CACHE =
             new ConcurrentHashMap<>();
 
     private AvatarService() {}
 
+    static void setClients(List<AvatarClient> testClients) {
+        clients = testClients != null ? testClients : DEFAULT_CLIENTS;
+    }
+
+    static void resetClients() {
+        clients = DEFAULT_CLIENTS;
+    }
+
     // ── public API ────────────────────────────────────────────────────────
 
-    /**
-     * Returns the avatar image for the committer, or {@code null} when no
-     * avatar is available from any provider.
-     *
-     * <p>The call is fast when the result is cached. Otherwise it performs
-     * synchronous HTTP requests — callers should invoke this method from a
-     * background thread (e.g. inside a {@code SwingWorker}).</p>
-     *
-     * @param email       committer e-mail (preferred lookup key)
-     * @param authorName  committer display name (fallback key)
-     * @param remoteUrl   git remote URL of the current repository
-     * @param accessToken optional API token for the hosting provider
-     */
     public static BufferedImage getAvatar(String email,
                                           String authorName,
                                           String remoteUrl,
@@ -76,31 +68,49 @@ public final class AvatarService {
         Optional<BufferedImage> cached = CACHE.get(cacheKey);
         if (cached != null) return cached.orElse(null);
 
-        for (AvatarClient client : CLIENTS) {
+        boolean anyRateLimited = false;
+
+        for (AvatarClient client : clients) {
             if (!client.supports(remoteUrl)) continue;
+
+            String host = client.getApiHost(remoteUrl);
+            if (host != null && RateLimitTracker.isRateLimited(host)) {
+                log.log(Level.FINE,
+                        "Skipping {0}; host {1} is rate-limited",
+                        new Object[]{client.getClass().getSimpleName(), host});
+                anyRateLimited = true;
+                continue;
+            }
+
             try {
                 BufferedImage img = client.fetchAvatar(email, authorName, remoteUrl, accessToken);
                 if (img != null) {
                     CACHE.put(cacheKey, Optional.of(img));
                     return img;
                 }
+            } catch (RateLimitException rle) {
+                String limitedHost = host != null ? host : "unknown";
+                RateLimitTracker.recordRateLimit(limitedHost, rle.getRetryAfterSeconds());
+                anyRateLimited = true;
+                log.log(Level.WARNING,
+                        "Rate limit hit on {0} via {1}; retry after {2}s",
+                        new Object[]{limitedHost, client.getClass().getSimpleName(),
+                                rle.getRetryAfterSeconds()});
             } catch (Exception e) {
                 log.log(Level.FINE,
                         "Avatar client " + client.getClass().getSimpleName() + " failed", e);
             }
         }
 
-        // Cache the negative result to avoid repeated network calls
-        CACHE.put(cacheKey, Optional.empty());
+        if (!anyRateLimited) {
+            CACHE.put(cacheKey, Optional.empty());
+        }
         return null;
     }
 
-    /**
-     * Clears the avatar image cache.
-     * Should be called when the user opens a different repository.
-     */
     public static void clearCache() {
         CACHE.clear();
+        RateLimitTracker.clear();
     }
 
     // ── private helpers ───────────────────────────────────────────────────

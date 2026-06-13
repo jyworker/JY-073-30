@@ -16,7 +16,12 @@ public class GravatarClient implements AvatarClient {
 
     @Override
     public boolean supports(String remoteUrl) {
-        return true; // universal fallback – works for any remote
+        return true;
+    }
+
+    @Override
+    public String getApiHost(String remoteUrl) {
+        return "www.gravatar.com";
     }
 
     @Override

@@ -9,12 +9,17 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.security.MessageDigest;
 import java.time.Duration;
+import java.util.Optional;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 /**
  * Shared HTTP + imaging utilities for avatar clients.
  * Package-private – not part of the public API.
  */
 final class AvatarHttpHelper {
+
+    private static final Logger log = Logger.getLogger(AvatarHttpHelper.class.getName());
 
     private static final HttpClient HTTP = HttpClient.newBuilder()
             .followRedirects(HttpClient.Redirect.NORMAL)
@@ -40,6 +45,7 @@ final class AvatarHttpHelper {
         }
         HttpResponse<byte[]> resp = HTTP.send(builder.build(),
                 HttpResponse.BodyHandlers.ofByteArray());
+        checkRateLimit(url, resp.statusCode(), resp);
         if (resp.statusCode() != 200) return null;
         try (ByteArrayInputStream bis = new ByteArrayInputStream(resp.body())) {
             return ImageIO.read(bis);
@@ -60,6 +66,7 @@ final class AvatarHttpHelper {
         }
         HttpResponse<String> resp = HTTP.send(builder.build(),
                 HttpResponse.BodyHandlers.ofString());
+        checkRateLimit(url, resp.statusCode(), resp);
         if (resp.statusCode() != 200) return null;
         return resp.body();
     }
@@ -110,5 +117,38 @@ final class AvatarHttpHelper {
         int end = colon >= 0 ? colon : (slash >= 0 ? slash : u.length());
         String host = u.substring(0, end);
         return host.isBlank() ? null : "https://" + host;
+    }
+
+    static String extractHost(String url) {
+        try {
+            return new URI(url).getHost();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static void checkRateLimit(String url, int statusCode,
+                                        HttpResponse<?> resp) {
+        if (statusCode != 403) return;
+        String host = extractHost(url);
+        if (host == null) host = url;
+        Optional<String> retryAfter = resp.headers().firstValue("Retry-After");
+        long seconds = 0;
+        if (retryAfter.isPresent()) {
+            seconds = parseRetryAfter(retryAfter.get());
+        }
+        log.log(Level.WARNING,
+                "Received 403 from {0}; Retry-After={1}s",
+                new Object[]{host, seconds});
+        throw new RateLimitException(seconds);
+    }
+
+    private static long parseRetryAfter(String value) {
+        if (value == null || value.isBlank()) return 0;
+        try {
+            return Long.parseLong(value.trim());
+        } catch (NumberFormatException e) {
+            return 0;
+        }
     }
 }

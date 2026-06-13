@@ -34,6 +34,16 @@ public class GitLabAvatarClient implements AvatarClient {
     }
 
     @Override
+    public String getApiHost(String remoteUrl) {
+        String base = AvatarHttpHelper.extractBaseUrl(remoteUrl);
+        if (base != null) {
+            String host = AvatarHttpHelper.extractHost(base);
+            if (host != null) return host;
+        }
+        return "gitlab.com";
+    }
+
+    @Override
     public BufferedImage fetchAvatar(String email,
                                      String authorName,
                                      String remoteUrl,
@@ -72,6 +82,8 @@ public class GitLabAvatarClient implements AvatarClient {
             if (!arr.isArray() || arr.isEmpty()) return null;
             String avatarUrl = arr.get(0).path("avatar_url").asText(null);
             return (avatarUrl == null || avatarUrl.isBlank()) ? null : avatarUrl;
+        } catch (RateLimitException e) {
+            throw e;
         } catch (Exception e) {
             log.log(Level.FINE, "GitLab user search failed", e);
             return null;
